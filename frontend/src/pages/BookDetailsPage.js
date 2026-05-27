@@ -11,8 +11,10 @@ function BookDetailsPage({ appContext }) {
     books,
     currentUser,
     savedSet,
+    completedSet,
     ratingsMap,
     toggleSave,
+    toggleCompleted,
     rateBook,
     trackViewedBook,
     communityFeedback
@@ -84,6 +86,14 @@ function BookDetailsPage({ appContext }) {
     }
   };
 
+  const handleCompleted = async () => {
+    try {
+      await toggleCompleted(book.id);
+    } catch (error) {
+      window.alert(error.message || "Could not update completed status");
+    }
+  };
+
   return (
     <div className="page-stack">
       <section className="details-hero">
@@ -121,12 +131,29 @@ function BookDetailsPage({ appContext }) {
           </div>
 
           <div className="details-actions">
+            {book.previewLink && (
+              <a
+                href={book.previewLink}
+                className="primary-button"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Read preview
+              </a>
+            )}
             <button
               type="button"
-              className={savedSet.has(book.id) ? "primary-button" : "ghost-button"}
+              className="ghost-button"
               onClick={handleSave}
             >
               {savedSet.has(book.id) ? "Saved to shelf" : "Save to shelf"}
+            </button>
+            <button
+              type="button"
+              className={completedSet.has(book.id) ? "primary-button" : "ghost-button"}
+              onClick={handleCompleted}
+            >
+              {completedSet.has(book.id) ? "Already read" : "Mark completed"}
             </button>
             <Link to="/dashboard" className="text-button">
               View dashboard insights
@@ -231,7 +258,13 @@ function BookDetailsPage({ appContext }) {
             <h2>Recommended next reads</h2>
           </div>
         </div>
-        <BookGrid books={relatedBooks} savedSet={savedSet} onToggleSave={toggleSave} />
+        <BookGrid
+          books={relatedBooks}
+          savedSet={savedSet}
+          completedSet={completedSet}
+          onToggleSave={toggleSave}
+          onToggleCompleted={toggleCompleted}
+        />
       </section>
     </div>
   );

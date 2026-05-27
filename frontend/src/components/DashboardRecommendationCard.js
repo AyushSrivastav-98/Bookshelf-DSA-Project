@@ -59,12 +59,22 @@ function DashboardRecommendationCard({
         <div className="dashboard-recommendation-copy">
           <div className="book-meta-line">
             <span>{book.category}</span>
-            <span>{existingRating?.rating || book.rating} rating</span>
+            <span>
+              {book.peerAverageRating
+                ? `${book.peerAverageRating} peer rating`
+                : `${existingRating?.rating || book.rating} rating`}
+            </span>
           </div>
           <Link to={`/books/${book.id}`} className="book-title-link">
             <h3>{book.title}</h3>
           </Link>
           <p className="book-author">{book.author}</p>
+          {book.recommendationReason && (
+            <div className="community-suggestion-item muted">
+              <strong>{book.peerReaderCount} similar reader{book.peerReaderCount === 1 ? "" : "s"}</strong>
+              <span>{book.recommendationReason}</span>
+            </div>
+          )}
           <div className="tag-row">
             {book.tags.slice(0, 3).map((tag) => (
               <span key={tag} className="tag-pill">

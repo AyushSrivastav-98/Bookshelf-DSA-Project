@@ -17,7 +17,9 @@ const {
   getSession,
   deleteSession,
   toggleSavedBook,
+  toggleCompletedBook,
   upsertReview,
+  assignRandomStarterLibrary,
   getAllReviews,
   getAllSavedBooks,
   getUserLibrary
@@ -104,10 +106,14 @@ function buildCatalogPayload(userId = null) {
   const userLibrary = userId ? getUserLibrary(userId) : { savedBookIds: [], reviews: [] };
   const personalizedRecommendations = userId
     ? recommendationGraph
-        .recommendForUser(userId, books, 6)
+        .recommendFromReadPeers(userId, books, 6)
         .map((entry) => ({
           ...books.find((book) => book.id === String(entry.bookId)),
-          recommendationScore: Number(entry.score.toFixed(2))
+          recommendationScore: Number(entry.score.toFixed(2)),
+          recommendationSource: entry.source,
+          peerAverageRating: entry.peerAverageRating || null,
+          peerReaderCount: entry.peerReaderCount || 0,
+          recommendationReason: entry.reason || ""
         }))
         .filter(Boolean)
     : books.slice(0, 6);
@@ -120,57 +126,130 @@ function buildCatalogPayload(userId = null) {
   };
 }
 
-async function importGoogleBooksCatalog() {
-  const queries = [
-    "data structures",
-    "algorithms",
-    "operating systems",
-    "software engineering",
-    "computer networks",
-    "electrical engineering",
-    "mechanical engineering"
-  ];
+function upsertGoogleBooksItem(item) {
+  const info = item.volumeInfo || {};
+  const categories = info.categories || ["General"];
+  const pageCount = Number(info.pageCount || 0);
+
+  upsertBook({
+    externalId: item.id,
+    title: info.title || "Untitled",
+    author: (info.authors || ["Unknown"]).join(", "),
+    category: categories[0],
+    difficulty: pageCount > 700 ? "Advanced" : pageCount > 350 ? "Medium" : "Too early",
+    readability: pageCount > 700 ? "Reference-heavy" : "Highly readable",
+    tags: categories.slice(0, 3),
+    cover:
+      info.imageLinks?.thumbnail?.replace("http://", "https://") ||
+      info.imageLinks?.smallThumbnail?.replace("http://", "https://") ||
+      "",
+    rating: Number(info.averageRating || 0),
+    ratingsCount: Number(info.ratingsCount || 0),
+    pageCount,
+    students: Number(info.ratingsCount || 0),
+    description: info.description || "Imported from Google Books.",
+    previewLink: info.previewLink || info.infoLink || "",
+    infoLink: info.infoLink || info.canonicalVolumeLink || info.previewLink || "",
+    feedback: [],
+    source: "google"
+  });
+}
+
+function upsertOpenLibraryDoc(doc) {
+  const title = doc.title || "Untitled";
+  const author = (doc.author_name || ["Unknown"]).join(", ");
+  const category = doc.subject?.[0] || "General";
+  const pageCount = Number(doc.number_of_pages_median || 0);
+  const openLibraryPath = doc.key ? `https://openlibrary.org${doc.key}` : "";
+
+  upsertBook({
+    externalId: `openlibrary-${doc.key || doc.cover_edition_key || title}`,
+    title,
+    author,
+    category,
+    difficulty: pageCount > 700 ? "Advanced" : pageCount > 350 ? "Medium" : "Too early",
+    readability: pageCount > 700 ? "Reference-heavy" : "Highly readable",
+    tags: [category, ...(doc.subject || []).slice(1, 3)].filter(Boolean),
+    cover: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg` : "",
+    rating: 0,
+    ratingsCount: 0,
+    pageCount,
+    students: 0,
+    description:
+      doc.first_sentence?.[0] ||
+      `Imported from Open Library. First published ${doc.first_publish_year || "year unknown"}.`,
+    previewLink: openLibraryPath,
+    infoLink: openLibraryPath,
+    feedback: [],
+    source: "openlibrary"
+  });
+}
+
+async function importGoogleBooksCatalog(searchQuery = "") {
+  const queries = searchQuery.trim()
+    ? [searchQuery.trim()]
+    : [
+        "data structures",
+        "algorithms",
+        "operating systems",
+        "software engineering",
+        "computer networks",
+        "electrical engineering",
+        "mechanical engineering"
+      ];
+  let importedCount = 0;
 
   for (const query of queries) {
+    let queryImportedCount = 0;
+
     try {
       const response = await fetch(
         `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=20`
       );
+      if (!response.ok) {
+        throw new Error(`Google Books returned ${response.status}`);
+      }
+
       const data = await response.json();
       const items = data.items || [];
 
       items.forEach((item) => {
-        const info = item.volumeInfo || {};
-        const categories = info.categories || ["General"];
-        const pageCount = Number(info.pageCount || 0);
-
-        upsertBook({
-          externalId: item.id,
-          title: info.title || "Untitled",
-          author: (info.authors || ["Unknown"]).join(", "),
-          category: categories[0],
-          difficulty: pageCount > 700 ? "Advanced" : pageCount > 350 ? "Medium" : "Too early",
-          readability: pageCount > 700 ? "Reference-heavy" : "Highly readable",
-          tags: categories.slice(0, 3),
-          cover:
-            info.imageLinks?.thumbnail?.replace("http://", "https://") ||
-            info.imageLinks?.smallThumbnail?.replace("http://", "https://") ||
-            "",
-          rating: Number(info.averageRating || 0),
-          ratingsCount: Number(info.ratingsCount || 0),
-          pageCount,
-          students: Number(info.ratingsCount || 0),
-          description: info.description || "Imported from Google Books.",
-          feedback: [],
-          source: "google"
-        });
+        upsertGoogleBooksItem(item);
+        importedCount += 1;
+        queryImportedCount += 1;
       });
     } catch (error) {
       console.error(`Google Books import failed for query "${query}":`, error.message);
     }
+
+    if (queryImportedCount === 0) {
+      try {
+        const response = await fetch(
+          `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=20`,
+          {
+            headers: {
+              "User-Agent": "BookShelfProject/1.0"
+            }
+          }
+        );
+        if (!response.ok) {
+          throw new Error(`Open Library returned ${response.status}`);
+        }
+
+        const data = await response.json();
+        const docs = data.docs || [];
+        docs.forEach((doc) => {
+          upsertOpenLibraryDoc(doc);
+          importedCount += 1;
+        });
+      } catch (error) {
+        console.error(`Open Library import failed for query "${query}":`, error.message);
+      }
+    }
   }
 
   rebuildTrie();
+  return importedCount;
 }
 
 function readToken(req) {
@@ -210,6 +289,7 @@ app.post("/api/auth/signup", (req, res) => {
     }
 
     const user = createUser({ studentId, name, email, password });
+    assignRandomStarterLibrary(user.id, { count: 6 });
     const session = createSession(user.id);
     rebuildRecommendationGraph();
     return res.status(201).json({ user, token: session.token, expiresAt: session.expiresAt });
@@ -226,7 +306,9 @@ app.post("/api/auth/login", (req, res) => {
     }
 
     const user = authenticateUser({ studentId, password });
+    assignRandomStarterLibrary(user.id, { count: 6 });
     const session = createSession(user.id);
+    rebuildRecommendationGraph();
     return res.json({ user, token: session.token, expiresAt: session.expiresAt });
   } catch (error) {
     return res.status(401).json({ message: error.message });
@@ -299,6 +381,17 @@ app.post("/api/me/saved/:bookId", requireAuth, (req, res) => {
   return res.json({ saved });
 });
 
+app.post("/api/me/completed/:bookId", requireAuth, (req, res) => {
+  const book = getBookById(req.params.bookId);
+  if (!book) {
+    return res.status(404).json({ message: "Book not found." });
+  }
+
+  const completed = toggleCompletedBook(req.user.id, req.params.bookId);
+  rebuildRecommendationGraph();
+  return res.json({ completed });
+});
+
 app.post("/api/reviews", requireAuth, (req, res) => {
   const { bookId, rating } = req.body;
   const book = getBookById(bookId);
@@ -327,10 +420,14 @@ app.post("/api/reviews", requireAuth, (req, res) => {
 app.get("/api/recommendations", requireAuth, (req, res) => {
   const books = getBooks({ limit: 500 });
   const recommendations = recommendationGraph
-    .recommendForUser(req.user.id, books, Number(req.query.limit || 5))
+    .recommendFromReadPeers(req.user.id, books, Number(req.query.limit || 5))
     .map((entry) => ({
       ...books.find((book) => book.id === String(entry.bookId)),
-      recommendationScore: Number(entry.score.toFixed(2))
+      recommendationScore: Number(entry.score.toFixed(2)),
+      recommendationSource: entry.source,
+      peerAverageRating: entry.peerAverageRating || null,
+      peerReaderCount: entry.peerReaderCount || 0,
+      recommendationReason: entry.reason || ""
     }))
     .filter(Boolean);
 
@@ -339,10 +436,14 @@ app.get("/api/recommendations", requireAuth, (req, res) => {
 
 app.post("/api/books/import-google", async (req, res) => {
   try {
-    await importGoogleBooksCatalog();
+    const query = String(req.body?.query || req.query.q || "").trim();
+    const importedCount = await importGoogleBooksCatalog(query);
     rebuildRecommendationGraph();
     return res.json({
-      message: "Google Books import completed.",
+      message: query
+        ? `Google Books import completed for "${query}".`
+        : "Google Books import completed.",
+      importedCount,
       totalBooks: getBooks({ limit: 2000 }).length
     });
   } catch (error) {

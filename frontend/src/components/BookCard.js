@@ -1,11 +1,19 @@
 import { Link } from "react-router-dom";
 
-function BookCard({ book, isSaved, onToggleSave }) {
+function BookCard({ book, isSaved, isCompleted, onToggleSave, onToggleCompleted }) {
   const handleSave = async () => {
     try {
       await onToggleSave(book.id);
     } catch (error) {
       window.alert(error.message || "Could not save book");
+    }
+  };
+
+  const handleCompleted = async () => {
+    try {
+      await onToggleCompleted(book.id);
+    } catch (error) {
+      window.alert(error.message || "Could not update completed status");
     }
   };
 
@@ -31,7 +39,7 @@ function BookCard({ book, isSaved, onToggleSave }) {
       <div className="book-card-content">
         <div className="book-meta-line">
           <span>{book.category || "General"}</span>
-          <span>{book.rating || "N/A"} rating</span>
+          <span>{isCompleted ? "Already read" : `${book.rating || "N/A"} rating`}</span>
         </div>
 
         <Link to={`/books/${book.id}`} className="book-title-link">
@@ -47,6 +55,16 @@ function BookCard({ book, isSaved, onToggleSave }) {
             </span>
           ))}
         </div>
+
+        {onToggleCompleted && (
+          <button
+            type="button"
+            className={isCompleted ? "primary-button" : "ghost-button"}
+            onClick={handleCompleted}
+          >
+            {isCompleted ? "Completed" : "Mark completed"}
+          </button>
+        )}
       </div>
     </article>
   );

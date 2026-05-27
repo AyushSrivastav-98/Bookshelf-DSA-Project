@@ -10,10 +10,12 @@ function DashboardPage({ appContext }) {
     currentUser,
     savedBooks,
     savedSet,
+    completedSet,
     ratingsMap,
     communityFeedback,
     recentlyViewed,
     toggleSave,
+    toggleCompleted,
     rateBook,
     recommendations,
     syncGoogleBooks
@@ -109,7 +111,13 @@ function DashboardPage({ appContext }) {
           description="A quick shelf of the books you checked most recently."
         />
         {recentLibrary.length > 0 ? (
-          <BookGrid books={recentLibrary} savedSet={savedSet} onToggleSave={toggleSave} />
+          <BookGrid
+            books={recentLibrary}
+            savedSet={savedSet}
+            completedSet={completedSet}
+            onToggleSave={toggleSave}
+            onToggleCompleted={toggleCompleted}
+          />
         ) : (
           <div className="empty-state">
             <h3>No recent books yet</h3>
@@ -125,7 +133,13 @@ function DashboardPage({ appContext }) {
           description="Everything you have marked for follow-up, exam prep, or deeper study."
         />
         {savedLibrary.length > 0 ? (
-          <BookGrid books={savedLibrary} savedSet={savedSet} onToggleSave={toggleSave} />
+          <BookGrid
+            books={savedLibrary}
+            savedSet={savedSet}
+            completedSet={completedSet}
+            onToggleSave={toggleSave}
+            onToggleCompleted={toggleCompleted}
+          />
         ) : (
           <div className="empty-state">
             <h3>Your shelf is empty</h3>

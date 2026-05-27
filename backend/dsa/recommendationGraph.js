@@ -15,11 +15,13 @@ class RecommendationGraph {
   constructor() {
     this.userToBooks = new Map();
     this.bookToUsers = new Map();
+    this.reviews = [];
   }
 
   rebuild({ reviews, savedBooks }) {
     this.userToBooks.clear();
     this.bookToUsers.clear();
+    this.reviews = reviews;
 
     reviews.forEach((review) => {
       this.addEdge(review.userId, review.bookId, this.reviewWeight(review));
@@ -112,6 +114,102 @@ class RecommendationGraph {
     });
 
     return heap.toSortedArray();
+  }
+
+  recommendFromReadPeers(userId, books, limit = 5) {
+    const userReadBookIds = new Set(
+      this.reviews
+        .filter((review) => review.userId === userId)
+        .map((review) => String(review.bookId))
+    );
+    const seenBooks = this.userToBooks.get(userId) || new Map();
+
+    if (userReadBookIds.size === 0) {
+      return this.recommendForUser(userId, books, limit).map((entry) => ({
+        ...entry,
+        source: "popular"
+      }));
+    }
+
+    const bookById = new Map(books.map((book) => [String(book.id), book]));
+    const peerSimilarity = new Map();
+    const peerSharedBooks = new Map();
+
+    this.reviews.forEach((review) => {
+      const reviewBookId = String(review.bookId);
+      if (review.userId === userId || !userReadBookIds.has(reviewBookId)) {
+        return;
+      }
+
+      peerSimilarity.set(
+        review.userId,
+        (peerSimilarity.get(review.userId) || 0) + Number(review.rating || 1)
+      );
+
+      if (!peerSharedBooks.has(review.userId)) {
+        peerSharedBooks.set(review.userId, new Set());
+      }
+      peerSharedBooks.get(review.userId).add(reviewBookId);
+    });
+
+    const candidateStats = new Map();
+
+    this.reviews.forEach((review) => {
+      const candidateBookId = String(review.bookId);
+      const similarity = peerSimilarity.get(review.userId);
+
+      if (!similarity || userReadBookIds.has(candidateBookId) || seenBooks.has(candidateBookId)) {
+        return;
+      }
+
+      if (!candidateStats.has(candidateBookId)) {
+        candidateStats.set(candidateBookId, {
+          score: 0,
+          totalRating: 0,
+          peerReaderCount: 0,
+          sharedBookIds: new Set()
+        });
+      }
+
+      const stats = candidateStats.get(candidateBookId);
+      const peerRating = Number(review.rating || 0);
+      stats.score += similarity * Math.max(peerRating, 1);
+      stats.totalRating += peerRating;
+      stats.peerReaderCount += 1;
+
+      const sharedBooks = peerSharedBooks.get(review.userId) || new Set();
+      sharedBooks.forEach((bookId) => stats.sharedBookIds.add(bookId));
+    });
+
+    const heap = new MinHeap(limit);
+    candidateStats.forEach((stats, bookId) => {
+      const sharedTitles = [...stats.sharedBookIds]
+        .map((sharedBookId) => bookById.get(sharedBookId)?.title)
+        .filter(Boolean)
+        .slice(0, 2);
+
+      heap.push({
+        bookId,
+        score: stats.score,
+        source: "read-peer",
+        peerAverageRating: Number((stats.totalRating / stats.peerReaderCount).toFixed(1)),
+        peerReaderCount: stats.peerReaderCount,
+        reason:
+          sharedTitles.length > 0
+            ? `Suggested because students who read ${sharedTitles.join(" and ")} also rated this.`
+            : "Suggested because students with similar reading history rated this."
+      });
+    });
+
+    const peerRecommendations = heap.toSortedArray();
+    if (peerRecommendations.length > 0) {
+      return peerRecommendations;
+    }
+
+    return this.recommendForUser(userId, books, limit).map((entry) => ({
+      ...entry,
+      source: "fallback"
+    }));
   }
 }
 

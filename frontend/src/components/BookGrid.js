@@ -1,6 +1,6 @@
 import BookCard from "./BookCard";
 
-function BookGrid({ books, savedSet, onToggleSave }) {
+function BookGrid({ books, savedSet, completedSet = new Set(), onToggleSave, onToggleCompleted }) {
   return (
     <div className="book-grid">
       {books.map((book) => (
@@ -8,7 +8,9 @@ function BookGrid({ books, savedSet, onToggleSave }) {
           key={book.id}
           book={book}
           isSaved={savedSet.has(book.id)}
+          isCompleted={completedSet.has(book.id)}
           onToggleSave={onToggleSave}
+          onToggleCompleted={onToggleCompleted}
         />
       ))}
     </div>

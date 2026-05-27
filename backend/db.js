@@ -44,9 +44,16 @@ function normalizeBook(row) {
     pages: Number(row.page_count || 0),
     students: Number(row.students_count || 0),
     description: row.description || "No description available yet.",
+    previewLink: row.preview_link || buildBookSearchLink(row.title, row.author),
+    infoLink: row.info_link || row.preview_link || buildBookSearchLink(row.title, row.author),
     feedback: parseJson(row.feedback_json, []),
     source: row.source || "seed"
   };
+}
+
+function buildBookSearchLink(title, author = "") {
+  const query = [title, author].filter(Boolean).join(" ");
+  return `https://books.google.com/books?q=${encodeURIComponent(query)}`;
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
@@ -94,6 +101,8 @@ function initDatabase() {
       page_count INTEGER DEFAULT 0,
       students_count INTEGER DEFAULT 0,
       description TEXT,
+      preview_link TEXT,
+      info_link TEXT,
       feedback_json TEXT NOT NULL,
       source TEXT NOT NULL,
       created_at TEXT NOT NULL
@@ -124,7 +133,59 @@ function initDatabase() {
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY(book_id) REFERENCES books(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS completed_books (
+      user_id INTEGER NOT NULL,
+      book_id INTEGER NOT NULL,
+      completed_at TEXT NOT NULL,
+      PRIMARY KEY(user_id, book_id),
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS starter_libraries (
+      user_id INTEGER PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
+  ensureBookLinkColumns();
+  backfillBookLinks();
+}
+
+function ensureBookLinkColumns() {
+  const columns = db.prepare("PRAGMA table_info(books)").all().map((column) => column.name);
+
+  if (!columns.includes("preview_link")) {
+    db.exec("ALTER TABLE books ADD COLUMN preview_link TEXT;");
+  }
+
+  if (!columns.includes("info_link")) {
+    db.exec("ALTER TABLE books ADD COLUMN info_link TEXT;");
+  }
+}
+
+function backfillBookLinks() {
+  const booksWithoutLinks = db
+    .prepare(`
+      SELECT id, title, author
+      FROM books
+      WHERE COALESCE(preview_link, '') = ''
+         OR COALESCE(info_link, '') = ''
+    `)
+    .all();
+  const updateLinks = db.prepare(`
+    UPDATE books
+    SET
+      preview_link = COALESCE(NULLIF(preview_link, ''), ?),
+      info_link = COALESCE(NULLIF(info_link, ''), ?)
+    WHERE id = ?
+  `);
+
+  booksWithoutLinks.forEach((book) => {
+    const link = buildBookSearchLink(book.title, book.author);
+    updateLinks.run(link, link, book.id);
+  });
 }
 
 function seedLocalBooks() {
@@ -132,8 +193,8 @@ function seedLocalBooks() {
     INSERT OR IGNORE INTO books (
       external_id, title, author, category, difficulty, readability, tags_json,
       cover, rating, ratings_count, page_count, students_count, description,
-      feedback_json, source, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      preview_link, info_link, feedback_json, source, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   seedBooks.forEach((book) => {
@@ -151,6 +212,8 @@ function seedLocalBooks() {
       book.pageCount,
       book.ratingsCount,
       book.description,
+      book.previewLink || buildBookSearchLink(book.title, book.author),
+      book.infoLink || book.previewLink || buildBookSearchLink(book.title, book.author),
       JSON.stringify(book.feedback),
       "seed",
       now()
@@ -187,8 +250,8 @@ function upsertBook(book) {
     INSERT INTO books (
       external_id, title, author, category, difficulty, readability, tags_json,
       cover, rating, ratings_count, page_count, students_count, description,
-      feedback_json, source, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      preview_link, info_link, feedback_json, source, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title,
       author = excluded.author,
@@ -202,6 +265,8 @@ function upsertBook(book) {
       page_count = excluded.page_count,
       students_count = excluded.students_count,
       description = excluded.description,
+      preview_link = excluded.preview_link,
+      info_link = excluded.info_link,
       feedback_json = excluded.feedback_json,
       source = excluded.source
   `).run(
@@ -218,6 +283,8 @@ function upsertBook(book) {
     book.pageCount,
     book.students,
     book.description,
+    book.previewLink || buildBookSearchLink(book.title, book.author),
+    book.infoLink || book.previewLink || buildBookSearchLink(book.title, book.author),
     JSON.stringify(book.feedback || []),
     book.source || "google",
     now()
@@ -328,6 +395,21 @@ function toggleSavedBook(userId, bookId) {
   return true;
 }
 
+function toggleCompletedBook(userId, bookId) {
+  const existing = db
+    .prepare("SELECT 1 FROM completed_books WHERE user_id = ? AND book_id = ?")
+    .get(userId, bookId);
+
+  if (existing) {
+    db.prepare("DELETE FROM completed_books WHERE user_id = ? AND book_id = ?").run(userId, bookId);
+    return false;
+  }
+
+  db.prepare("INSERT INTO completed_books (user_id, book_id, completed_at) VALUES (?, ?, ?)")
+    .run(userId, bookId, now());
+  return true;
+}
+
 function upsertReview(userId, payload) {
   const timestamp = now();
   db.prepare(`
@@ -355,6 +437,86 @@ function upsertReview(userId, payload) {
     timestamp,
     timestamp
   );
+  refreshBookRatingStats(payload.bookId);
+}
+
+function refreshBookRatingStats(bookId) {
+  const stats = db
+    .prepare(`
+      SELECT
+        AVG(rating) AS average_rating,
+        COUNT(*) AS total_ratings
+      FROM reviews
+      WHERE book_id = ?
+    `)
+    .get(bookId);
+
+  if (!stats || Number(stats.total_ratings || 0) === 0) {
+    return;
+  }
+
+  db.prepare(`
+    UPDATE books
+    SET
+      rating = ?,
+      ratings_count = ?,
+      students_count = ?
+    WHERE id = ?
+  `).run(
+    Number(Number(stats.average_rating || 0).toFixed(1)),
+    Number(stats.total_ratings),
+    Number(stats.total_ratings),
+    bookId
+  );
+}
+
+function assignRandomStarterLibrary(userId, { count = 6 } = {}) {
+  const existingMarker = db
+    .prepare("SELECT 1 FROM starter_libraries WHERE user_id = ?")
+    .get(userId);
+
+  if (existingMarker) {
+    return { assigned: false, reason: "Starter library already assigned.", books: [] };
+  }
+
+  const existingActivity = db
+    .prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM saved_books WHERE user_id = ?) AS saved_count,
+        (SELECT COUNT(*) FROM reviews WHERE user_id = ?) AS review_count
+    `)
+    .get(userId, userId);
+
+  if (Number(existingActivity.saved_count || 0) > 0 || Number(existingActivity.review_count || 0) > 0) {
+    db.prepare("INSERT OR IGNORE INTO starter_libraries (user_id, created_at) VALUES (?, ?)")
+      .run(userId, now());
+    return { assigned: false, reason: "User already has library activity.", books: [] };
+  }
+
+  const books = db
+    .prepare("SELECT id, title FROM books ORDER BY RANDOM() LIMIT ?")
+    .all(Math.max(1, Math.min(Number(count) || 6, 10)));
+  const insertSaved = db.prepare(
+    "INSERT OR IGNORE INTO saved_books (user_id, book_id, created_at) VALUES (?, ?, ?)"
+  );
+  const readabilityTags = ["Highly readable", "Medium difficulty", "Advanced", "Structured"];
+
+  books.forEach((book, index) => {
+    const rating = 3 + Math.floor(Math.random() * 3);
+    insertSaved.run(userId, book.id, now());
+    upsertReview(userId, {
+      bookId: String(book.id),
+      rating,
+      readabilityTag: readabilityTags[index % readabilityTags.length],
+      customSuggestion: "Auto-added starter rating for recommendation demo.",
+      reviewText: "Part of the first-login randomized starter shelf."
+    });
+  });
+
+  db.prepare("INSERT OR IGNORE INTO starter_libraries (user_id, created_at) VALUES (?, ?)")
+    .run(userId, now());
+
+  return { assigned: books.length > 0, books };
 }
 
 function getAllReviews() {
@@ -401,6 +563,11 @@ function getUserLibrary(userId) {
     .all(userId)
     .map((row) => row.book_id);
 
+  const completedBookIds = db
+    .prepare("SELECT CAST(book_id AS TEXT) AS book_id FROM completed_books WHERE user_id = ?")
+    .all(userId)
+    .map((row) => row.book_id);
+
   const reviews = db
     .prepare(`
       SELECT
@@ -425,7 +592,7 @@ function getUserLibrary(userId) {
       reviewText: row.review_text
     }));
 
-  return { savedBookIds, reviews };
+  return { savedBookIds, completedBookIds, reviews };
 }
 
 module.exports = {
@@ -442,7 +609,10 @@ module.exports = {
   getSession,
   deleteSession,
   toggleSavedBook,
+  toggleCompletedBook,
   upsertReview,
+  refreshBookRatingStats,
+  assignRandomStarterLibrary,
   getAllReviews,
   getAllSavedBooks,
   getUserLibrary

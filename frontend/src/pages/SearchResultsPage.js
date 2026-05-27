@@ -5,8 +5,20 @@ import FilterSidebar from "../components/FilterSidebar";
 import SectionHeader from "../components/SectionHeader";
 
 function SearchResultsPage({ appContext }) {
-  const { books, savedSet, toggleSave, setSearchTerm } = appContext;
+  const {
+    books,
+    savedSet,
+    completedSet,
+    toggleSave,
+    toggleCompleted,
+    setSearchTerm,
+    searchGoogleBooks,
+    isCatalogLoading
+  } = appContext;
   const location = useLocation();
+  const [isGoogleSearching, setIsGoogleSearching] = useState(false);
+  const [googleSearchMessage, setGoogleSearchMessage] = useState("");
+  const [searchedGoogleQueries, setSearchedGoogleQueries] = useState([]);
   const [filters, setFilters] = useState({
     difficulty: "All",
     readability: "All",
@@ -65,6 +77,63 @@ function SearchResultsPage({ appContext }) {
     });
   }, [books, filters, searchQuery]);
 
+  useEffect(() => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    if (
+      !normalizedQuery ||
+      isCatalogLoading ||
+      filteredBooks.length > 0 ||
+      searchedGoogleQueries.includes(normalizedQuery)
+    ) {
+      return;
+    }
+
+    setSearchedGoogleQueries((current) => [...current, normalizedQuery]);
+    setIsGoogleSearching(true);
+    setGoogleSearchMessage(`Searching Google Books for "${searchQuery}"...`);
+    searchGoogleBooks(searchQuery)
+      .then((result) => {
+        setGoogleSearchMessage(
+          result?.importedCount
+            ? `Imported ${result.importedCount} Google Books results for "${searchQuery}".`
+            : `No Google Books results were imported for "${searchQuery}".`
+        );
+      })
+      .catch((error) => {
+        setGoogleSearchMessage(error.message || "Could not search Google Books.");
+      })
+      .finally(() => {
+        setIsGoogleSearching(false);
+      });
+  }, [
+    filteredBooks.length,
+    isCatalogLoading,
+    searchGoogleBooks,
+    searchQuery,
+    searchedGoogleQueries
+  ]);
+
+  const handleGoogleSearch = async () => {
+    if (!searchQuery.trim()) {
+      return;
+    }
+
+    try {
+      setIsGoogleSearching(true);
+      setGoogleSearchMessage(`Searching Google Books for "${searchQuery}"...`);
+      const result = await searchGoogleBooks(searchQuery);
+      setGoogleSearchMessage(
+        result?.importedCount
+          ? `Imported ${result.importedCount} Google Books results for "${searchQuery}".`
+          : `No Google Books results were imported for "${searchQuery}".`
+      );
+    } catch (error) {
+      setGoogleSearchMessage(error.message || "Could not search Google Books.");
+    } finally {
+      setIsGoogleSearching(false);
+    }
+  };
+
   return (
     <div className="page-stack">
       <section className="results-layout">
@@ -93,12 +162,30 @@ function SearchResultsPage({ appContext }) {
                   <option>Highest Rated</option>
                   <option>Most Popular</option>
                 </select>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={handleGoogleSearch}
+                    disabled={isGoogleSearching}
+                  >
+                    {isGoogleSearching ? "Searching..." : "Search Google Books"}
+                  </button>
+                )}
               </div>
             }
           />
 
+          {googleSearchMessage && <div className="success-banner">{googleSearchMessage}</div>}
+
           {filteredBooks.length > 0 ? (
-            <BookGrid books={filteredBooks} savedSet={savedSet} onToggleSave={toggleSave} />
+            <BookGrid
+              books={filteredBooks}
+              savedSet={savedSet}
+              completedSet={completedSet}
+              onToggleSave={toggleSave}
+              onToggleCompleted={toggleCompleted}
+            />
           ) : (
             <div className="empty-state">
               <h3>No books matched these filters</h3>

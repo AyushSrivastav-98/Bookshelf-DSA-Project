@@ -9,7 +9,10 @@ function HomePage({ appContext }) {
   const {
     books,
     savedSet,
+    completedBooks,
+    completedSet,
     toggleSave,
+    toggleCompleted,
     searchTerm,
     setSearchTerm,
     runSearch,
@@ -20,6 +23,7 @@ function HomePage({ appContext }) {
 
   const featuredBooks = [...books].sort((a, b) => b.students - a.students).slice(0, 4);
   const recommendedBooks = recommendations.length > 0 ? recommendations : books.slice(0, 8);
+  const completedLibrary = books.filter((book) => completedBooks.includes(book.id));
   const tags = [
     "Too early",
     "Medium difficulty",
@@ -61,7 +65,13 @@ function HomePage({ appContext }) {
             </Link>
           }
         />
-        <BookGrid books={featuredBooks} savedSet={savedSet} onToggleSave={toggleSave} />
+        <BookGrid
+          books={featuredBooks}
+          savedSet={savedSet}
+          completedSet={completedSet}
+          onToggleSave={toggleSave}
+          onToggleCompleted={toggleCompleted}
+        />
       </section>
 
       <section className="content-section">
@@ -70,7 +80,13 @@ function HomePage({ appContext }) {
           title="Books selected by the recommendation graph"
           description="The dashboard now blends user reviews, saved-book behavior, and popularity signals instead of only static demo sorting."
         />
-        <BookGrid books={recommendedBooks} savedSet={savedSet} onToggleSave={toggleSave} />
+        <BookGrid
+          books={recommendedBooks}
+          savedSet={savedSet}
+          completedSet={completedSet}
+          onToggleSave={toggleSave}
+          onToggleCompleted={toggleCompleted}
+        />
       </section>
 
       <section className="content-section category-panel">
@@ -80,6 +96,28 @@ function HomePage({ appContext }) {
           description="BookShelf prioritizes real student signals to help you avoid books that are either too dense or too basic for your current semester."
         />
         <TagCloud tags={tags} />
+      </section>
+
+      <section className="content-section">
+        <SectionHeader
+          eyebrow="Already read"
+          title="Completed books"
+          description="Books you have finished stay here so your shelf separates completed reading from saved-for-later titles."
+        />
+        {completedLibrary.length > 0 ? (
+          <BookGrid
+            books={completedLibrary}
+            savedSet={savedSet}
+            completedSet={completedSet}
+            onToggleSave={toggleSave}
+            onToggleCompleted={toggleCompleted}
+          />
+        ) : (
+          <div className="empty-state">
+            <h3>No completed books yet</h3>
+            <p>Mark books as completed from any book card or detail page.</p>
+          </div>
+        )}
       </section>
     </div>
   );

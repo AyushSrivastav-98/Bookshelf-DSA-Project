@@ -7,6 +7,11 @@ BookShelf is a DSA-focused smart library platform with:
 - per-user saved books and reviews
 - Trie-based autocomplete search
 - graph-style recommendation scoring with a Top-K min-heap
+- C++ DSA core for project evaluation
+- stack-based recently viewed flow
+- queue-based book request model
+- hash-table-based student ID uniqueness concept
+- merge sort and binary search catalog examples
 - Google Books catalog import
 - Docker Desktop support for frontend and backend
 
@@ -18,7 +23,39 @@ The implementation now follows the project proposal more closely:
 - `Trie` provides fast autocomplete suggestions for titles and authors.
 - `RecommendationGraph` models user-to-book interactions in memory.
 - `MinHeap` keeps the top recommendation results efficiently.
+- `cpp-dsa-core` contains the C++ versions of the DSA concepts for presentation.
 - Google Books data is imported into the local catalog and merged with student feedback.
+
+## C++ DSA Core
+
+The project includes a standalone C++ DSA module in `cpp-dsa-core`.
+
+It demonstrates:
+
+- Trie for autocomplete
+- Graph with BFS for recommendation discovery
+- Min Heap / Priority Queue for Top-K books
+- Hash Table for student ID lookup and duplicate checking
+- Stack for recently viewed books
+- Queue for book requests
+- Merge Sort for rating-based sorting
+- Binary Search for title lookup
+
+Run it from the project root:
+
+```bash
+cd cpp-dsa-core
+g++ -std=c++17 main.cpp -o bookshelf_dsa
+./bookshelf_dsa
+```
+
+On Windows PowerShell:
+
+```powershell
+cd cpp-dsa-core
+g++ -std=c++17 main.cpp -o bookshelf_dsa.exe
+.\bookshelf_dsa.exe
+```
 
 ## Local Run
 
@@ -83,5 +120,5 @@ The SQLite database persists in `backend/data/bookshelf.db`.
 
 ## Project Notes
 
-- This version uses Node.js for the backend instead of C++, but it still demonstrates the DSA ideas from the proposal in a working full-stack system.
-- If you want, the next step can be converting the recommendation/search core into C++ later while keeping the same UI and database design.
+- The working web app uses Node.js for the backend and React for the frontend.
+- The `cpp-dsa-core` folder contains the C++ implementation of the main DSA concepts so the project can be presented as a DSA with C++ project.

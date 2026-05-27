@@ -36,6 +36,7 @@ function App() {
   });
   const [authToken, setAuthToken] = useState(() => window.localStorage.getItem("bookshelf-token"));
   const [savedBooks, setSavedBooks] = useState([]);
+  const [completedBooks, setCompletedBooks] = useState([]);
   const [recentlyViewed, setRecentlyViewed] = useState(() => {
     const stored = window.localStorage.getItem("bookshelf-recent");
     return stored ? JSON.parse(stored) : [];
@@ -50,6 +51,7 @@ function App() {
         setBooks(data.books || []);
         setCommunityFeedback(data.communityFeedback || {});
         setSavedBooks(data.userLibrary?.savedBookIds || []);
+        setCompletedBooks(data.userLibrary?.completedBookIds || []);
         setUserRatings(data.userLibrary?.reviews || []);
         setRecommendations(data.personalizedRecommendations || []);
         setGlobalError("");
@@ -89,6 +91,7 @@ function App() {
   }, [recentlyViewed]);
 
   const savedSet = useMemo(() => new Set(savedBooks), [savedBooks]);
+  const completedSet = useMemo(() => new Set(completedBooks), [completedBooks]);
 
   const ratingsMap = useMemo(() => {
     const map = {};
@@ -102,6 +105,23 @@ function App() {
     await apiRequest("/api/books/import-google", { method: "POST" });
     await refreshCatalog(authToken);
   }, [authToken, refreshCatalog]);
+
+  const searchGoogleBooks = useCallback(
+    async (query) => {
+      const normalizedQuery = query.trim();
+      if (!normalizedQuery) {
+        return null;
+      }
+
+      const result = await apiRequest("/api/books/import-google", {
+        method: "POST",
+        body: { query: normalizedQuery }
+      });
+      await refreshCatalog(authToken);
+      return result;
+    },
+    [authToken, refreshCatalog]
+  );
 
   const handleAuthSuccess = useCallback(
     async (path, payload) => {
@@ -146,6 +166,7 @@ function App() {
     setCurrentUser(null);
     setAuthToken("");
     setSavedBooks([]);
+    setCompletedBooks([]);
     setUserRatings([]);
     setRecommendations([]);
     navigate("/login");
@@ -163,6 +184,18 @@ function App() {
     async (bookId) => {
       ensureAuthenticated();
       await apiRequest(`/api/me/saved/${bookId}`, {
+        method: "POST",
+        token: authToken
+      });
+      await refreshCatalog(authToken);
+    },
+    [authToken, ensureAuthenticated, refreshCatalog]
+  );
+
+  const toggleCompleted = useCallback(
+    async (bookId) => {
+      ensureAuthenticated();
+      await apiRequest(`/api/me/completed/${bookId}`, {
         method: "POST",
         token: authToken
       });
@@ -207,7 +240,9 @@ function App() {
     books,
     currentUser,
     savedBooks,
+    completedBooks,
     savedSet,
+    completedSet,
     userRatings,
     ratingsMap,
     communityFeedback,
@@ -216,10 +251,12 @@ function App() {
     searchTerm,
     setSearchTerm,
     toggleSave,
+    toggleCompleted,
     runSearch,
     rateBook,
     trackViewedBook,
     syncGoogleBooks,
+    searchGoogleBooks,
     isCatalogLoading,
     globalError
   };

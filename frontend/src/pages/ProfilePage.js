@@ -2,7 +2,16 @@ import BookGrid from "../components/BookGrid";
 import StatCard from "../components/StatCard";
 
 function ProfilePage({ appContext }) {
-  const { books, currentUser, savedBooks, savedSet, toggleSave, userRatings } = appContext;
+  const {
+    books,
+    currentUser,
+    savedBooks,
+    savedSet,
+    completedSet,
+    toggleSave,
+    toggleCompleted,
+    userRatings
+  } = appContext;
   const savedLibrary = books.filter((book) => savedBooks.includes(book.id));
   const displayName = currentUser?.name?.trim() || "Guest";
   const avatarText = displayName.charAt(0).toUpperCase();
@@ -38,7 +47,13 @@ function ProfilePage({ appContext }) {
         </div>
 
         {savedLibrary.length > 0 ? (
-          <BookGrid books={savedLibrary} savedSet={savedSet} onToggleSave={toggleSave} />
+          <BookGrid
+            books={savedLibrary}
+            savedSet={savedSet}
+            completedSet={completedSet}
+            onToggleSave={toggleSave}
+            onToggleCompleted={toggleCompleted}
+          />
         ) : (
           <div className="empty-state">
             <h3>No saved books yet</h3>
